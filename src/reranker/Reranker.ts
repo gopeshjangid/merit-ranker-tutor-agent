@@ -1,4 +1,5 @@
 import { CohereRerank } from '@langchain/cohere';
+import { traceable } from 'langsmith/traceable';
 import { Document as LangChainDocument } from '@langchain/core/documents';
 import { Document, RerankerResult } from '../types/index.js';
 import pino from 'pino';
@@ -10,12 +11,12 @@ import pino from 'pino';
 export class Reranker {
   private cohereRerank: CohereRerank;
 
-  constructor(private logger: pino.Logger) {
+  constructor(private logger: pino.Logger, private cohereApiKey: string) {
     this.logger = logger;
 
     // Initialize Cohere Rerank
     this.cohereRerank = new CohereRerank({
-      apiKey: process.env.COHERE_API_KEY,
+      apiKey: this.cohereApiKey,
       model: 'rerank-english-v3.0', // Latest model
       topN: 10, // We'll filter this later based on topK parameter
     });
@@ -29,11 +30,12 @@ export class Reranker {
     );
   }
 
-  async rerank(
+  rerank = traceable(
+    async (
     documents: Document[],
     query: string,
     topK = 3
-  ): Promise<RerankerResult[]> {
+  ): Promise<RerankerResult[]> => {
     this.logger.info(
       { docCount: documents.length, topK, query: query.substring(0, 50) },
       '[Reranker] Starting reranking'
@@ -120,5 +122,6 @@ export class Reranker {
         reason: 'Fallback (rerank error)',
       }));
     }
-  }
+  }, { name: 'CohereReranker', run_type: 'chain' }
+  )
 }
