@@ -2,8 +2,8 @@ import { ChatBedrockConverse } from "@langchain/aws";
 import { ChatPromptTemplate } from "@langchain/core/prompts";
 import { z } from 'zod';
 import { Classification} from "../types/index.ts";
-import { modelConfigService } from "../config/modelConfig.ts";
-import { buildClassifierSystemPrompt } from "../utils/promptTemplates.ts";
+import { modelConfigService } from "../config/modelConfig.js";
+import { buildClassifierSystemPrompt } from "../utils/promptTemplates.js";
 import pino from "pino";
 
 

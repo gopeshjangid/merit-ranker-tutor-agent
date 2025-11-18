@@ -1,0 +1,562 @@
+service: ai-tutor-api
+
+frameworkVersion: '4'
+
+provider:
+  name: aws
+  region: ap-south-1
+  stage: ${opt:stage, 'dev'}
+  stackName: ${self:service}-${self:provider.stage}
+  profile: newDev
+
+custom:
+  app:
+    name: ${self:service}
+    containerPort: 3000
+    memory: 2048
+    cpu: 1024
+    desiredCount: 1
+    minCount: 1
+    maxCount: 4
+
+resources:
+  Resources:
+    # ==========================================
+    # Amazon Cognito User Pool
+    # ==========================================
+    CognitoUserPool:
+      Type: AWS::Cognito::UserPool
+      Properties:
+        UserPoolName: ${self:custom.app.name}-users
+        UsernameAttributes:
+          - email
+        AutoVerifiedAttributes:
+          - email
+        Schema:
+          - Name: email
+            AttributeDataType: String
+            Required: true
+            Mutable: false
+          - Name: name
+            AttributeDataType: String
+            Required: true
+            Mutable: true
+        Policies:
+          PasswordPolicy:
+            MinimumLength: 8
+            RequireUppercase: true
+            RequireLowercase: true
+            RequireNumbers: true
+            RequireSymbols: false
+        AccountRecoverySetting:
+          RecoveryMechanisms:
+            - Name: verified_email
+              Priority: 1
+        AdminCreateUserConfig:
+          AllowAdminCreateUserOnly: false
+        UserPoolTags:
+          Name: ${self:custom.app.name}-user-pool
+
+    CognitoUserPoolClient:
+      Type: AWS::Cognito::UserPoolClient
+      Properties:
+        ClientName: ${self:custom.app.name}-app-client
+        UserPoolId: !Ref CognitoUserPool
+        GenerateSecret: false
+        ExplicitAuthFlows:
+          - ALLOW_USER_PASSWORD_AUTH
+          - ALLOW_REFRESH_TOKEN_AUTH
+          - ALLOW_USER_SRP_AUTH
+        RefreshTokenValidity: 30
+        AccessTokenValidity: 1
+        IdTokenValidity: 1
+        TokenValidityUnits:
+          RefreshToken: days
+          AccessToken: hours
+          IdToken: hours
+        PreventUserExistenceErrors: ENABLED
+
+    # ==========================================
+    # VPC Configuration
+    # ==========================================
+    VPC:
+      Type: AWS::EC2::VPC
+      Properties:
+        CidrBlock: 10.0.0.0/16
+        EnableDnsHostnames: true
+        EnableDnsSupport: true
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-vpc
+
+    InternetGateway:
+      Type: AWS::EC2::InternetGateway
+      Properties:
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-igw
+
+    InternetGatewayAttachment:
+      Type: AWS::EC2::VPCGatewayAttachment
+      Properties:
+        InternetGatewayId: !Ref InternetGateway
+        VpcId: !Ref VPC
+
+    PublicSubnet1:
+      Type: AWS::EC2::Subnet
+      Properties:
+        VpcId: !Ref VPC
+        AvailabilityZone: !Select [0, !GetAZs '']
+        CidrBlock: 10.0.1.0/24
+        MapPublicIpOnLaunch: true
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-public-subnet-1
+
+    PublicSubnet2:
+      Type: AWS::EC2::Subnet
+      Properties:
+        VpcId: !Ref VPC
+        AvailabilityZone: !Select [1, !GetAZs '']
+        CidrBlock: 10.0.2.0/24
+        MapPublicIpOnLaunch: true
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-public-subnet-2
+
+    PrivateSubnet1:
+      Type: AWS::EC2::Subnet
+      Properties:
+        VpcId: !Ref VPC
+        AvailabilityZone: !Select [0, !GetAZs '']
+        CidrBlock: 10.0.11.0/24
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-private-subnet-1
+
+    PrivateSubnet2:
+      Type: AWS::EC2::Subnet
+      Properties:
+        VpcId: !Ref VPC
+        AvailabilityZone: !Select [1, !GetAZs '']
+        CidrBlock: 10.0.12.0/24
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-private-subnet-2
+
+    NatGateway1EIP:
+      Type: AWS::EC2::EIP
+      DependsOn: InternetGatewayAttachment
+      Properties:
+        Domain: vpc
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-nat-eip
+
+    NatGateway1:
+      Type: AWS::EC2::NatGateway
+      Properties:
+        AllocationId: !GetAtt NatGateway1EIP.AllocationId
+        SubnetId: !Ref PublicSubnet1
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-nat
+
+    PublicRouteTable:
+      Type: AWS::EC2::RouteTable
+      Properties:
+        VpcId: !Ref VPC
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-public-routes
+
+    DefaultPublicRoute:
+      Type: AWS::EC2::Route
+      DependsOn: InternetGatewayAttachment
+      Properties:
+        RouteTableId: !Ref PublicRouteTable
+        DestinationCidrBlock: 0.0.0.0/0
+        GatewayId: !Ref InternetGateway
+
+    PublicSubnet1RouteTableAssociation:
+      Type: AWS::EC2::SubnetRouteTableAssociation
+      Properties:
+        RouteTableId: !Ref PublicRouteTable
+        SubnetId: !Ref PublicSubnet1
+
+    PublicSubnet2RouteTableAssociation:
+      Type: AWS::EC2::SubnetRouteTableAssociation
+      Properties:
+        RouteTableId: !Ref PublicRouteTable
+        SubnetId: !Ref PublicSubnet2
+
+    PrivateRouteTable1:
+      Type: AWS::EC2::RouteTable
+      Properties:
+        VpcId: !Ref VPC
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-private-routes-1
+
+    DefaultPrivateRoute1:
+      Type: AWS::EC2::Route
+      Properties:
+        RouteTableId: !Ref PrivateRouteTable1
+        DestinationCidrBlock: 0.0.0.0/0
+        NatGatewayId: !Ref NatGateway1
+
+    PrivateSubnet1RouteTableAssociation:
+      Type: AWS::EC2::SubnetRouteTableAssociation
+      Properties:
+        RouteTableId: !Ref PrivateRouteTable1
+        SubnetId: !Ref PrivateSubnet1
+
+    PrivateSubnet2RouteTableAssociation:
+      Type: AWS::EC2::SubnetRouteTableAssociation
+      Properties:
+        RouteTableId: !Ref PrivateRouteTable1
+        SubnetId: !Ref PrivateSubnet2
+
+    # ==========================================
+    # Security Groups
+    # ==========================================
+    ALBSecurityGroup:
+      Type: AWS::EC2::SecurityGroup
+      Properties:
+        GroupName: ${self:custom.app.name}-alb-sg
+        GroupDescription: Security group for ALB
+        VpcId: !Ref VPC
+        SecurityGroupIngress:
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: 0.0.0.0/0
+            Description: Allow HTTP from anywhere
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-alb-sg
+
+    ECSSecurityGroup:
+      Type: AWS::EC2::SecurityGroup
+      Properties:
+        GroupName: ${self:custom.app.name}-ecs-sg
+        GroupDescription: Security group for ECS tasks
+        VpcId: !Ref VPC
+        SecurityGroupIngress:
+          - IpProtocol: tcp
+            FromPort: ${self:custom.app.containerPort}
+            ToPort: ${self:custom.app.containerPort}
+            SourceSecurityGroupId: !Ref ALBSecurityGroup
+            Description: Allow traffic from ALB
+        SecurityGroupEgress:
+          - IpProtocol: -1
+            CidrIp: 0.0.0.0/0
+            Description: Allow all outbound traffic
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-ecs-sg
+
+    # ==========================================
+    # Application Load Balancer
+    # ==========================================
+    ApplicationLoadBalancer:
+      Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+      Properties:
+        Name: ${self:custom.app.name}-alb
+        Type: application
+        Scheme: internet-facing
+        IpAddressType: ipv4
+        Subnets:
+          - !Ref PublicSubnet1
+          - !Ref PublicSubnet2
+        SecurityGroups:
+          - !Ref ALBSecurityGroup
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-alb
+
+    ALBTargetGroup:
+      Type: AWS::ElasticLoadBalancingV2::TargetGroup
+      Properties:
+        Name: ${self:custom.app.name}-tg
+        Port: ${self:custom.app.containerPort}
+        Protocol: HTTP
+        TargetType: ip
+        VpcId: !Ref VPC
+        HealthCheckEnabled: true
+        HealthCheckPath: /health
+        HealthCheckProtocol: HTTP
+        HealthCheckIntervalSeconds: 30
+        HealthCheckTimeoutSeconds: 10
+        HealthyThresholdCount: 2
+        UnhealthyThresholdCount: 5
+        Matcher:
+          HttpCode: 200
+        TargetGroupAttributes:
+          - Key: deregistration_delay.timeout_seconds
+            Value: '30'
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-tg
+
+    ALBListenerHTTP:
+      Type: AWS::ElasticLoadBalancingV2::Listener
+      Properties:
+        LoadBalancerArn: !Ref ApplicationLoadBalancer
+        Port: 80
+        Protocol: HTTP
+        DefaultActions:
+          - Type: forward
+            TargetGroupArn: !Ref ALBTargetGroup
+
+    # ==========================================
+    # ECS Cluster
+    # ==========================================
+    ECSCluster:
+      Type: AWS::ECS::Cluster
+      Properties:
+        ClusterName: ${self:custom.app.name}-cluster
+        CapacityProviders:
+          - FARGATE
+        ClusterSettings:
+          - Name: containerInsights
+            Value: enabled
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-cluster
+
+    ECSLogGroup:
+      Type: AWS::Logs::LogGroup
+      Properties:
+        LogGroupName: /ecs/${self:custom.app.name}
+        RetentionInDays: 7
+
+    # ==========================================
+    # IAM Roles
+    # ==========================================
+    ECSTaskExecutionRole:
+      Type: AWS::IAM::Role
+      Properties:
+        RoleName: ${self:custom.app.name}-execution-role-${self:provider.stage}
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: ecs-tasks.amazonaws.com
+              Action: sts:AssumeRole
+        ManagedPolicyArns:
+          - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+        Policies:
+          - PolicyName: ECRAccess
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - ecr:GetAuthorizationToken
+                    - ecr:BatchCheckLayerAvailability
+                    - ecr:GetDownloadUrlForLayer
+                    - ecr:BatchGetImage
+                  Resource: '*'
+          - PolicyName: SecretsManagerAccess
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                  Resource: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-*'
+
+    ECSTaskRole:
+      Type: AWS::IAM::Role
+      Properties:
+        RoleName: ${self:custom.app.name}-task-role-${self:provider.stage}
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: ecs-tasks.amazonaws.com
+              Action: sts:AssumeRole
+        Policies:
+          - PolicyName: BedrockAndCognitoAccess
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - bedrock:InvokeModel
+                    - bedrock:InvokeModelWithResponseStream
+                    - bedrock:Retrieve
+                    - bedrock:RetrieveAndGenerate
+                  Resource: '*'
+                - Effect: Allow
+                  Action:
+                    - cognito-idp:InitiateAuth
+                    - cognito-idp:GetUser
+                  Resource: !GetAtt CognitoUserPool.Arn
+
+    # ==========================================
+    # ECS Task Definition (WITH SECRETS)
+    # ==========================================
+    ECSTaskDefinition:
+      Type: AWS::ECS::TaskDefinition
+      Properties:
+        Family: ${self:custom.app.name}-task
+        NetworkMode: awsvpc
+        RequiresCompatibilities:
+          - FARGATE
+        Cpu: ${self:custom.app.cpu}
+        Memory: ${self:custom.app.memory}
+        ExecutionRoleArn: !GetAtt ECSTaskExecutionRole.Arn
+        TaskRoleArn: !GetAtt ECSTaskRole.Arn
+        ContainerDefinitions:
+          - Name: ${self:custom.app.name}-container
+            Image: 178549791789.dkr.ecr.ap-south-1.amazonaws.com/ai-tutor-api:latest
+            Essential: true
+            PortMappings:
+              - ContainerPort: ${self:custom.app.containerPort}
+                Protocol: tcp
+            Environment:
+              - Name: NODE_ENV
+                Value: production
+              - Name: LOG_LEVEL
+                Value: info
+              - Name: AWS_REGION
+                Value: ${self:provider.region}
+              - Name: COGNITO_USER_POOL_ID
+                Value: !Ref CognitoUserPool
+              - Name: COGNITO_CLIENT_ID
+                Value: !Ref CognitoUserPoolClient
+            Secrets:
+              - Name: KB_ID
+                ValueFrom: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-I2BoKw:KB_ID::'
+              - Name: COHERE_API_KEY
+                ValueFrom: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-I2BoKw:COHERE_API_KEY::'
+              - Name: PORT
+                ValueFrom: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-I2BoKw:PORT::'
+            LogConfiguration:
+              LogDriver: awslogs
+              Options:
+                awslogs-group: !Ref ECSLogGroup
+                awslogs-region: ${self:provider.region}
+                awslogs-stream-prefix: ecs
+            HealthCheck:
+              Command:
+                - CMD-SHELL
+                - curl -f http://localhost:${self:custom.app.containerPort}/health || exit 1
+              Interval: 30
+              Timeout: 10
+              Retries: 5
+              StartPeriod: 120
+
+    # ==========================================
+    # ECS Service
+    # ==========================================
+    ECSService:
+      Type: AWS::ECS::Service
+      DependsOn: ALBListenerHTTP
+      Properties:
+        ServiceName: ${self:custom.app.name}-service
+        Cluster: !Ref ECSCluster
+        TaskDefinition: !Ref ECSTaskDefinition
+        DesiredCount: ${self:custom.app.desiredCount}
+        LaunchType: FARGATE
+        PlatformVersion: LATEST
+        NetworkConfiguration:
+          AwsvpcConfiguration:
+            AssignPublicIp: DISABLED
+            Subnets:
+              - !Ref PrivateSubnet1
+              - !Ref PrivateSubnet2
+            SecurityGroups:
+              - !Ref ECSSecurityGroup
+        LoadBalancers:
+          - ContainerName: ${self:custom.app.name}-container
+            ContainerPort: ${self:custom.app.containerPort}
+            TargetGroupArn: !Ref ALBTargetGroup
+        DeploymentConfiguration:
+          MaximumPercent: 200
+          MinimumHealthyPercent: 0
+          DeploymentCircuitBreaker:
+            Enable: false
+            Rollback: false
+        EnableExecuteCommand: true
+        Tags:
+          - Key: Name
+            Value: ${self:custom.app.name}-service
+
+    # ==========================================
+    # Auto Scaling
+    # ==========================================
+    ECSServiceScalingTarget:
+      Type: AWS::ApplicationAutoScaling::ScalableTarget
+      DependsOn: ECSService
+      Properties:
+        MaxCapacity: ${self:custom.app.maxCount}
+        MinCapacity: ${self:custom.app.minCount}
+        ResourceId: !Sub 'service/${self:custom.app.name}-cluster/${self:custom.app.name}-service'
+        RoleARN: !Sub 'arn:aws:iam::${AWS::AccountId}:role/aws-service-role/ecs.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_ECSService'
+        ScalableDimension: ecs:service:DesiredCount
+        ServiceNamespace: ecs
+
+    ECSServiceScalingPolicyCPU:
+      Type: AWS::ApplicationAutoScaling::ScalingPolicy
+      DependsOn: ECSServiceScalingTarget
+      Properties:
+        PolicyName: ${self:custom.app.name}-cpu-scaling
+        PolicyType: TargetTrackingScaling
+        ScalingTargetId: !Ref ECSServiceScalingTarget
+        TargetTrackingScalingPolicyConfiguration:
+          TargetValue: 80.0
+          PredefinedMetricSpecification:
+            PredefinedMetricType: ECSServiceAverageCPUUtilization
+          ScaleInCooldown: 300
+          ScaleOutCooldown: 60
+
+  Outputs:
+    CognitoUserPoolId:
+      Description: Cognito User Pool ID
+      Value: !Ref CognitoUserPool
+      Export:
+        Name: ${self:service}-${self:provider.stage}-user-pool-id
+
+    CognitoUserPoolClientId:
+      Description: Cognito Client ID
+      Value: !Ref CognitoUserPoolClient
+      Export:
+        Name: ${self:service}-${self:provider.stage}-client-id
+
+    CognitoUserPoolArn:
+      Description: Cognito User Pool ARN
+      Value: !GetAtt CognitoUserPool.Arn
+      Export:
+        Name: ${self:service}-${self:provider.stage}-user-pool-arn
+
+    ECRRepositoryUri:
+      Description: ECR Repository URI
+      Value: 178549791789.dkr.ecr.ap-south-1.amazonaws.com/ai-tutor-api
+      Export:
+        Name: ${self:service}-${self:provider.stage}-ecr-uri
+
+    LoadBalancerURL:
+      Description: URL of the Application Load Balancer
+      Value: !Sub 'http://${ApplicationLoadBalancer.DNSName}'
+      Export:
+        Name: ${self:service}-${self:provider.stage}-alb-url
+
+    ECSClusterName:
+      Description: ECS Cluster Name
+      Value: !Ref ECSCluster
+      Export:
+        Name: ${self:service}-${self:provider.stage}-cluster-name
+
+    ECSServiceName:
+      Description: ECS Service Name
+      Value: !GetAtt ECSService.Name
+      Export:
+        Name: ${self:service}-${self:provider.stage}-service-name
+
+plugins:
+  - serverless-pseudo-parameters
