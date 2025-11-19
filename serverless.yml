@@ -366,7 +366,7 @@ resources:
                 - Effect: Allow
                   Action:
                     - secretsmanager:GetSecretValue
-                  Resource: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-*'
+                  Resource: '*'
 
     ECSTaskRole:
       Type: AWS::IAM::Role
@@ -396,6 +396,10 @@ resources:
                     - cognito-idp:InitiateAuth
                     - cognito-idp:GetUser
                   Resource: !GetAtt CognitoUserPool.Arn
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                  Resource: '*'
 
     # ==========================================
     # ECS Task Definition (WITH SECRETS)
@@ -429,13 +433,7 @@ resources:
                 Value: !Ref CognitoUserPool
               - Name: COGNITO_CLIENT_ID
                 Value: !Ref CognitoUserPoolClient
-            Secrets:
-              - Name: KB_ID
-                ValueFrom: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-I2BoKw:KB_ID::'
-              - Name: COHERE_API_KEY
-                ValueFrom: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-I2BoKw:COHERE_API_KEY::'
-              - Name: PORT
-                ValueFrom: 'arn:aws:secretsmanager:ap-southeast-2:178549791789:secret:prod/ecs/secret-I2BoKw:PORT::'
+                
             LogConfiguration:
               LogDriver: awslogs
               Options:
