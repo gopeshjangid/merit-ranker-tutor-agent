@@ -37,7 +37,11 @@ const ClassificationSchema = z.object({
     'definition_lookup',
     'reasoning_puzzle',
     'creative_generation',
-    'verification_check'
+    'verification_check',
+    'summarize',
+    'change_tone',
+    'proofread',
+    'make_email_professional'
   ])
     .describe('The user intent - what type of response format is expected'),
   expectedFormat: z.string()
@@ -72,8 +76,10 @@ export class Classifier {
     // Initialize standalone rewrite prompt template
     this.rewritePromptTemplate = ChatPromptTemplate.fromMessages([
       ['system', buildStandaloneRewritePrompt()],
-      ['human', '{query}\n\nHistory:\n{history}']
+      ['human', 'Current Query: {query}\n\nConversation History (User queries only):\n{history}']
     ]);
+
+
 
     // Initialize Langchain ChatBedrockConverse if no external LLM provided
     if (!useExternalLLM) {

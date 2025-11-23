@@ -26,9 +26,12 @@ export const tutorConfigData: TutorConfig = {
     "gpt-3.5-turbo": { "bedrockId": "gpt-3.5-turbo", "invokeId": "gpt-3.5-turbo", "inferenceProfileArn": null, "region": "ap-south-1" },
     "amazon.nova-micro-v1:0": { "bedrockId": "amazon.nova-micro-v1:0", "invokeId": "amazon.nova-micro-v1:0", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:558069890997:inference-profile/apac.amazon.nova-micro-v1:0", "region": "ap-south-1" },
     "amazon.rerank-v1:0": { "bedrockId": "cohere.rerank-v3-5:0", "invokeId": "cohere.rerank-v3-5:0", "inferenceProfileArn": "arn:aws:bedrock:region::foundation-model/amazon.rerank-v1:0", "region": "ap-south-1" },
+    "anthropic.claude-3-haiku-20240307-v1:0": { "bedrockId": "anthropic.claude-3-haiku-20240307-v1:0", "invokeId": "anthropic.claude-3-haiku-20240307-v1:0", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:558069890997:inference-profile/apac.anthropic.claude-3-haiku-20240307-v1:0", "region": "ap-south-1" },
     "anthropic.claude-3-sonnet-20240229-v1:0": { "bedrockId": "anthropic.claude-3-sonnet-20240229-v1:0", "invokeId": "anthropic.claude-3-sonnet-20240229-v1:0", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:558069890997:inference-profile/apac.anthropic.claude-3-sonnet-20240229-v1:0", "region": "ap-south-1" },
     "anthropic.claude-3-5-sonnet-20241022-v2:0": { "bedrockId": "anthropic.claude-3-5-sonnet-20241022-v2:0", "invokeId": "anthropic.claude-3-5-sonnet-20241022-v2:0", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:558069890997:inference-profile/apac.anthropic.claude-3-5-sonnet-20241022-v2:0", "region": "ap-south-1" },
-    "anthropic.claude-sonnet-4-20250514-v1:0": { "bedrockId": "anthropic.claude-sonnet-4-20250514-v1:0", "invokeId": "anthropic.claude-sonnet-4-20250514-v1:0", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:558069890997:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0", "region": "ap-south-1" }
+    "anthropic.claude-sonnet-4-20250514-v1:0": { "bedrockId": "anthropic.claude-sonnet-4-20250514-v1:0", "invokeId": "anthropic.claude-sonnet-4-20250514-v1:0", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:558069890997:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0", "region": "ap-south-1" },
+    "amazon.titan-image-generator-v1": { "bedrockId": "amazon.titan-image-generator-v1", "invokeId": "amazon.titan-image-generator-v1", "inferenceProfileArn": "arn:aws:bedrock:ap-south-1:<your_account>:inference-profile/apac.amazon.titan-image-generator-v1", "region": "ap-south-1" },
+
   },
   "classifier": {
     "modelId": "amazon.nova-micro-v1:0",
@@ -44,10 +47,18 @@ export const tutorConfigData: TutorConfig = {
     "temperature": 0.0,
     "outputFormat": "json"
   },
+  "imageGenerator": {
+  "modelId": "amazon.titan-image-generator-v1",
+  "systemPrompt": "You are an image generator. Generate high-quality images based on detailed prompts.",
+  "maxTokens": 256,
+  "temperature": 0.8,
+  "outputFormat": "base64_image",
+  "region": "ap-south-1"
+  },
   "subjects": {
     "general": {
       "basic": {
-        "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+        "modelId": "anthropic.claude-3-haiku-20240307-v1:0",
         "maxTokens": 800,
         "temperature": 0.2,
         "systemPrompt": "You are a helpful tutor. Keep answers concise, accurate, and provide sources when available.",
@@ -70,7 +81,7 @@ export const tutorConfigData: TutorConfig = {
     },
     "math": {
       "basic": {
-        "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+        "modelId": "anthropic.claude-3-haiku-20240307-v1:0",
         "maxTokens": 1000,
         "temperature": 0.2,
         "systemPrompt": "You are a math tutor. Provide step-by-step solutions and final answer. Use tools for computation if needed.",
@@ -93,7 +104,7 @@ export const tutorConfigData: TutorConfig = {
     },
     "reasoning": {
       "basic": {
-        "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+        "modelId": "anthropic.claude-3-haiku-20240307-v1:0",
         "maxTokens": 900,
         "temperature": 0.2,
         "systemPrompt": "You are a reasoning assistant. Break down problems into small steps and validate each step.",
@@ -116,7 +127,7 @@ export const tutorConfigData: TutorConfig = {
     },
     "english_grammar": {
       "basic": {
-        "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+        "modelId": "anthropic.claude-3-haiku-20240307-v1:0",
         "maxTokens": 600,
         "temperature": 0.2,
         "systemPrompt": "You are an English grammar tutor. Provide corrections, brief rules, and examples.",
@@ -138,12 +149,12 @@ export const tutorConfigData: TutorConfig = {
       }
     },
     "science": {
-      "basic": { "modelId": "anthropic.claude-3-sonnet-20240229-v1:0", "maxTokens": 800, "temperature": 0.2, "systemPrompt": "You are a science tutor. Keep explanations simple and factual.", "outputFormat": "Answer + simple explanation" },
+      "basic": { "modelId": "anthropic.claude-3-haiku-20240307-v1:0", "maxTokens": 800, "temperature": 0.2, "systemPrompt": "You are a science tutor. Keep explanations simple and factual.", "outputFormat": "Answer + simple explanation" },
       "intermediate": { "modelId": "anthropic.claude-sonnet-4-20250514-v1:0", "maxTokens": 1200, "temperature": 0.1, "systemPrompt": "You are a science assistant. Provide sourced explanations and reasoning.", "outputFormat": "Answer + citations" },
       "advanced": { "modelId": "anthropic.claude-sonnet-4-20250514-v1:0", "maxTokens": 1600, "temperature": 0.0, "systemPrompt": "You are an expert scientist. Provide thorough explanations, citations, and confidence.", "outputFormat": "Detailed answer + citations" }
     },
     "history": {
-      "basic": { "modelId": "anthropic.claude-3-sonnet-20240229-v1:0", "maxTokens": 800, "temperature": 0.2, "systemPrompt": "You are a history tutor. Provide concise historical facts and timelines.", "outputFormat": "Facts + timeline" },
+      "basic": { "modelId": "anthropic.claude-3-haiku-20240307-v1:0", "maxTokens": 800, "temperature": 0.2, "systemPrompt": "You are a history tutor. Provide concise historical facts and timelines.", "outputFormat": "Facts + timeline" },
       "intermediate": { "modelId": "anthropic.claude-sonnet-4-20250514-v1:0", "maxTokens": 1200, "temperature": 0.1, "systemPrompt": "You are a historian. Provide sourced explanations and context.", "outputFormat": "Answer + citations" },
       "advanced": { "modelId": "anthropic.claude-sonnet-4-20250514-v1:0", "maxTokens": 1600, "temperature": 0.0, "systemPrompt": "You are an expert historian. Provide deep contextual analysis and sources.", "outputFormat": "Deep analysis + sources" }
     }
@@ -320,6 +331,23 @@ export const classificationConfig = {
     verification_check: [
       'correct', 'right', 'wrong', 'check', 'verify', 'is this',
       'am i right', 'is this correct', 'validate'
+    ],
+    summarize: [
+      'summarize', 'summary', 'condense', 'shorten', 'brief', 'gist',
+      'main points', 'overview', 'recap', 'abstract'
+    ],
+    change_tone: [
+      'change tone', 'make it sound', 'tone of voice', 'formal', 'informal',
+      'friendly', 'professional', 'casual', 'serious', 'humorous', 'optimistic',
+      'pessimistic', 'assertive', 'passive', 'empathetic', 'direct', 'indirect'
+    ],
+    proofread: [
+      'proofread', 'grammar check', 'correct grammar', 'typos', 'spelling',
+      'punctuation', 'errors', 'review text', 'fix mistakes', 'edit'
+    ],
+    make_email_professional: [
+      'make email professional', 'professionalize email', 'rewrite email formally',
+      'improve email for work', 'business email', 'formal email'
     ]
   },
 
@@ -384,7 +412,11 @@ export const classificationConfig = {
     comparative_analysis: 'Markdown table or structured comparison with key differences',
     problem_solving: 'Problem breakdown → approach → detailed solution → verification',
     reasoning_puzzle: 'Logical reasoning steps with clear conclusions',
-    verification_check: 'Yes/No answer with explanation and corrections if needed'
+    verification_check: 'Yes/No answer with explanation and corrections if needed',
+    summarize: 'A concise summary of the provided text',
+    change_tone: 'The rewritten text with the requested tone',
+    proofread: 'The corrected text with grammar and spelling fixes',
+    make_email_professional: 'A professionally rewritten version of the email'
   }
 };
 
@@ -470,6 +502,15 @@ export class ModelConfigService {
   getClassificationConfig() {
     return classificationConfig;
   }
+
+  getImageGeneratorConfig(): ModelConfig & { modelId: string; region: string } {
+    // Ensure region is always a string
+    const imageGen = this.tutorConfig.imageGenerator;
+    return {
+      ...imageGen,
+      region: imageGen.region ?? 'ap-south-1'
+    };
+}
 }
 
 export const modelConfigService = new ModelConfigService();

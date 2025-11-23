@@ -8,8 +8,29 @@ import { ChatRequest, Classification, Document } from './types/index.js';
 import { Classifier } from './classifier/Classifier.js';
 import { loadAllSecrets } from './lib/secrets.js';
 import pino from 'pino';
+import { RedisCache } from './cache/RedisCache.js';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
+import { Agent } from 'https';
+import { ModelSelector } from './llm/ModelSelector.js';
+import { PresentationOutlineChain } from './presentation/outlineChain.js';
+import { PresentationContentChain } from './presentation/contentChain.js';
+import { SlideOutlineRequest } from './types/index.js';
+
 
 export async function createServer(): Promise<FastifyInstance> {
+
+    const httpsAgent = new Agent({
+    keepAlive: true,
+    maxSockets: 50,
+    maxFreeSockets: 10,
+    timeout: 60000,
+  });
+
+    
+
+// Enable connection reuse globally
+process.env.AWS_NODEJS_CONNECTION_REUSE_ENABLED = '1';
+
   const server = Fastify({
     logger: {
       level: appConfig.logLevel,
@@ -19,6 +40,15 @@ export async function createServer(): Promise<FastifyInstance> {
     keepAliveTimeout: 60_000,
     requestTimeout: 30_000,
   });
+
+  server.decorate('awsConfig', {
+      region: process.env.AWS_REGION || 'ap-south-1',
+      requestHandler: new NodeHttpHandler({
+        httpsAgent: httpsAgent, // ← USE the agent you created
+        requestTimeout: 30000,
+      }),
+      maxAttempts: 3,
+    });
 
   if (appConfig.nodeEnv === 'development') {
   server.addHook('onRequest', (request, reply, done) => {
@@ -95,6 +125,34 @@ export async function createServer(): Promise<FastifyInstance> {
   const container = createContainer(logger);
   await container.initialize(); 
   const classifier = new Classifier(logger);
+  // PRE-WARM CONNECTIONS
+  const redisCache = new RedisCache(logger);
+  await redisCache.connect(); // Connect once at startup
+
+  const modelSelector = new ModelSelector(logger);
+  // Pre-initialize classifier LLM (and log the exact model we'll use for small tasks)
+  const classifierLLM = await modelSelector.getClassifierLLM();
+  try {
+    server.log.info({ classifierModel: classifierLLM.getModelInfo().modelId }, 'Classifier LLM pre-initialized');
+  } catch (_) {
+    server.log.info('Classifier LLM pre-initialized');
+  }
+
+  server.decorate('redisCache', redisCache);
+  server.decorate('modelSelector', modelSelector);
+
+  // Initialize Presentation Chains with corrected Redis methods
+  const presentationOutlineChain = new PresentationOutlineChain(
+    redisCache,
+    logger,
+    secrets.tavilyApiKey
+  );
+
+  const presentationContentChain = new PresentationContentChain(logger);
+
+  server.decorate('presentationOutlineChain', presentationOutlineChain);
+  server.decorate('presentationContentChain', presentationContentChain);
+
 
   server.get('/health', async () => {
     return { status: 'ok', timestamp: new Date().toISOString() };
@@ -186,6 +244,145 @@ export async function createServer(): Promise<FastifyInstance> {
     }
   });
 
+  server.post<{ Body: ChatRequest }>('/chat/stream', {
+    onRequest: server.auth.require(),
+    schema: {
+      body: {
+        type: 'object',
+        required: ['message'],
+        properties: {
+          message: { type: 'string' },
+          subject: { type: 'string' },
+          level: { type: 'string' },
+          userSubscription: { type: 'string' },
+          sessionId: { type: 'string' },
+          language: { type: 'string' },
+          examPrep: { type: 'boolean' },
+        },
+      },
+    }
+  }, async (request, reply) => {
+    const startTime = Date.now();
+    const { sessionId } = request.body;
+
+    try {
+      server.log.info(
+        {
+          endpoint: '/chat/stream',
+          sessionId,
+          messagePreview: request.body.message.substring(0, 100),
+        },
+        'Streaming chat request received'
+      );
+
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        'Connection': 'keep-alive',
+        'Transfer-Encoding': 'chunked',
+        'X-Accel-Buffering': 'no',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Cache-Control, Content-Type',
+      });
+
+      const tutorChain = container.getTutorChain();
+      let tokenCount = 0;
+
+      await tutorChain.chatStream(
+        request.body,
+        {
+          onToken: (token: string) => {
+            tokenCount++;
+            reply.raw.write(`data: ${JSON.stringify({ type: 'token', content: token })}\n\n`);
+          },
+          onMetadata: (metadata: any) => {
+            server.log.debug({ 
+              endpoint: '/chat/stream',
+              sessionId,
+              metadata 
+            }, 'Metadata sent to client');
+            reply.raw.write(`data: ${JSON.stringify({ type: 'metadata', content: metadata })}\n\n`);
+          },
+          onComplete: (result) => {
+            const duration = Date.now() - startTime;
+            
+            reply.raw.write(`data: ${JSON.stringify({ 
+              type: 'complete', 
+              content: {
+                success: true,
+                data: {
+                  answer: result.answer,
+                  modelUsed: result.modelUsed,
+                  levelUsed: result.levelUsed,
+                  latency: result.latency,
+                  sessionId,
+                },
+              }
+            })}\n\n`);
+
+            server.log.info(
+              {
+                endpoint: '/chat/stream',
+                sessionId,
+                modelUsed: result.modelUsed,
+                levelUsed: result.levelUsed,
+                streamLatency: result.latency,
+                totalDuration: duration,
+                answerLength: result.answer.length,
+                tokensStreamed: tokenCount,
+              },
+              'Streaming chat completed'
+            );
+
+            reply.raw.end();
+          },
+          onError: (error) => {
+            const duration = Date.now() - startTime;
+            
+            server.log.error({ 
+              endpoint: '/chat/stream',
+              sessionId,
+              error: error.message,
+              stack: error.stack,
+              duration,
+            }, 'Streaming chat failed');
+            
+            reply.raw.write(`data: ${JSON.stringify({ 
+              type: 'error', 
+              content: {
+                success: false,
+                error: 'Streaming chat failed',
+                message: error.message,
+              }
+            })}\n\n`);
+            
+            reply.raw.end();
+          },
+        },
+        sessionId
+      );
+    } catch (error) {
+      const duration = Date.now() - startTime;
+      
+      server.log.error({ 
+        endpoint: '/chat/stream',
+        sessionId,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+        duration,
+      }, 'Streaming chat setup failed');
+      
+      if (!reply.sent) {
+        reply.status(500);
+        return {
+          success: false,
+          error: 'Streaming chat setup failed',
+          message: error instanceof Error ? error.message : 'unknown error',
+        };
+      }
+    }
+  });
+
   server.post<{
     Body: {
       userQuery: string;
@@ -260,10 +457,12 @@ export async function createServer(): Promise<FastifyInstance> {
 
       reply.raw.writeHead(200, {
         'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': 'no-cache, no-transform',
         'Connection': 'keep-alive',
+        'Transfer-Encoding': 'chunked',
+        'X-Accel-Buffering': 'no',         
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Cache-Control',
+        'Access-Control-Allow-Headers': 'Cache-Control, Content-Type',
       });
 
       const tutorChain = container.getTutorChain();
@@ -498,6 +697,194 @@ export async function createServer(): Promise<FastifyInstance> {
   //   }
   // });
 
+  server.post<{ Body: SlideOutlineRequest }>(
+    '/presentations/outline',
+    {
+      onRequest: server.auth.require(),
+    },
+    async (request, reply) => {
+      const startTime = Date.now();
+      try {
+        const userId = (request as any).user?.sub || 'unknown-user';
+
+        const result = await presentationOutlineChain.generateOutline({
+          ...request.body,
+          userId,
+        });
+
+        const duration = Date.now() - startTime;
+        server.log.info(
+          { slideId: result.slideId, duration },
+          'Outline generated'
+        );
+
+        return { success: true, data: result };
+      } catch (error) {
+        const duration = Date.now() - startTime;
+        server.log.error({ error, duration }, 'Outline generation failed');
+        reply.status(500);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        };
+      }
+    }
+  );
+
+  server.get<{ Params: { slideId: string } }>(
+    '/presentations/:slideId/outline',
+    {
+      onRequest: server.auth.require(),
+    },
+    async (request, reply) => {
+      try {
+        const result = await presentationOutlineChain.getOutline(
+          request.params.slideId
+        );
+        return { success: true, data: result };
+      } catch (error) {
+        server.log.warn(
+          { slideId: request.params.slideId },
+          'Outline not found'
+        );
+        reply.status(404);
+        return { success: false, error: 'Outline not found' };
+      }
+    }
+  );
+
+  server.put<{
+    Params: { slideId: string };
+    Body: { updates: any[] };
+  }>(
+    '/presentations/:slideId/outline',
+    {
+      onRequest: server.auth.require(),
+    },
+    async (request, reply) => {
+      try {
+        const result = await presentationOutlineChain.updateOutline(
+          request.params.slideId,
+          request.body.updates
+        );
+
+        server.log.info(
+          { slideId: request.params.slideId },
+          'Outline updated'
+        );
+        return { success: true, data: result };
+      } catch (error) {
+        server.log.error(
+          { slideId: request.params.slideId, error },
+          'Outline update failed'
+        );
+        reply.status(500);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        };
+      }
+    }
+  );
+
+  server.post<{ Params: { slideId: string } }>(
+    '/presentations/:slideId/generate',
+    {
+      onRequest: server.auth.require(),
+    },
+    async (request, reply) => {
+      const startTime = Date.now();
+      try {
+        // Get outline from Redis using checkDirectCache
+        const outlineData = await presentationOutlineChain.getOutline(
+          request.params.slideId
+        );
+
+        server.log.info(
+          { slideId: request.params.slideId },
+          'Generating presentation content'
+        );
+
+        // Generate content for all slides (fetches images from Unsplash)
+        const slidesContent = await presentationContentChain.generateSlideContent(
+          outlineData.outline,
+          outlineData.webSearchResults || ''
+        );
+
+        const response = {
+          slideId: request.params.slideId,
+          userId: outlineData.userId,
+          title: outlineData.title,
+          status: 'READY' as const,
+          slidesContent,
+          totalSlides: outlineData.noOfSlides,
+          createdAt: outlineData.createdAt,
+          updatedAt: new Date().toISOString(),
+        };
+
+        // Store final presentation in Redis using storeDirectCache
+        const cacheKey = `presentation:final:${request.params.slideId}`;
+        await redisCache.storeDirectCache(
+          cacheKey,
+          JSON.stringify(response),
+          'presentation',
+          { slideId: request.params.slideId, userId: outlineData.userId }
+        );
+
+        const duration = Date.now() - startTime;
+        server.log.info(
+          { slideId: request.params.slideId, duration },
+          'Presentation generated'
+        );
+
+        return { success: true, data: response };
+      } catch (error) {
+        const duration = Date.now() - startTime;
+        server.log.error(
+          { slideId: request.params.slideId, error, duration },
+          'Presentation generation failed'
+        );
+        reply.status(500);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        };
+      }
+    }
+  );  
+
+  server.get<{ Params: { slideId: string } }>(
+    '/presentations/:slideId',
+    {
+      onRequest: server.auth.require(),
+    },
+    async (request, reply) => {
+      try {
+        const cacheKey = `presentation:final:${request.params.slideId}`;
+        const cached = await redisCache.checkDirectCache(
+          cacheKey,
+          'presentation'
+        );
+
+        if (!cached) {
+          reply.status(404);
+          return { success: false, error: 'Presentation not found' };
+        }
+
+        return { success: true, data: JSON.parse(cached.response) };
+      } catch (error) {
+        server.log.warn(
+          { slideId: request.params.slideId },
+          'Presentation not found'
+        );
+        reply.status(404);
+        return { success: false, error: 'Presentation not found' };
+      }
+    }
+  );
+
+
+
   server.post<{ Body: { query: string } }>('/classify', {
     onRequest: server.auth.require(),
     schema: {
@@ -721,7 +1108,6 @@ declare module 'fastify' {
       redisPassword: string;
       awsAccessKeyId: string;
       awsSecretAccessKey: string;
-      apiKeys: string[];
     };
     }
 }
